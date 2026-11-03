@@ -51,7 +51,7 @@
   // Inicio real del documento (reloj absoluto), aunque el script se inyecte tarde.
   const docStart = Math.round(performance.timeOrigin || pageStart);
 
-  const DEFAULTS = { blockPageResize: true, forceZoom100: true, showNotices: true, keepInPlace: true };
+  const DEFAULTS = { blockPageResize: true, forceZoom100: true, showNotices: true, keepInPlace: true, followImages: true };
   let settings = Object.assign({}, DEFAULTS);
 
   function send(msg) {
@@ -752,15 +752,14 @@
           window.dispatchEvent(new Event("resize"));
         } catch (e) { /* nada */ }
       };
+      // Cada aviso hace que Synapse se redibuje (y puede cancelar una
+      // seleccion o una medicion a medio poner): uno solo, salvo el boton.
       fire();
-      setTimeout(fire, 300);
+      if (manual) setTimeout(fire, 300);
       scheduleReport(1500, true);
-      // Lo que Synapse cambie en respuesta a este aviso es lo correcto: el
-      // seguidor de imagenes toma ese estado como base.
-      lay.relayoutAt = Date.now();
-      lay.settleUntil = lay.relayoutAt + 900;
-      lay.sample = null;
-      lay.refresh = true;
+      // Lo que Synapse deje tras este aviso (cuando se calme) es lo correcto:
+      // el seguidor de imagenes lo toma como base.
+      lay.pending = { at: Date.now(), auto: false };
       if (manual) {
         lay.recent = [];
         lay.pausedUntil = 0;
@@ -768,16 +767,21 @@
     }
 
     // ---------------------------------------------------------------
-    // Las imagenes dentro de la ventana. Al poner una imagen nueva (o cambiar
-    // la disposicion), Synapse a veces acomoda sus visores con un tamano
-    // equivocado (p.ej. 10 px mas cortos) y solo lo corrige cuando recibe el
-    // aviso "resize", que es justo lo que hace el boton de la extension. Por
-    // eso, CADA VEZ que Synapse cambia el tamano o la posicion de alguna
-    // imagen, se hace lo mismo que el boton: una vez, apenas Synapse termino
-    // de acomodar y sin esperar a que dejes de mover el mouse (solo se espera
-    // si estas arrastrando). Si tras el aviso nada cambia, ya estaba bien.
+    // Las imagenes dentro de la ventana. Al poner una imagen nueva, Synapse a
+    // veces deja el AREA de imagenes con otro tamano (p.ej. 10 px mas corta
+    // abajo) y solo la corrige con el aviso "resize" que manda el boton. Ese
+    // aviso hace que Synapse se redibuje, lo que cancela una seleccion o una
+    // medicion a medio poner, asi que se manda solo cuando hace falta:
+    // - solo si cambio el BORDE EXTERIOR del area de imagenes (lo que se
+    //   desfasa); los cambios de adentro (seleccionar, cambiar de estudio
+    //   previo, una medicion) nunca lo disparan;
+    // - solo con Synapse quieto (0,7 s sin cambios) y sin que estes usando el
+    //   visor: ni arrastrando ni haciendo clics, rueda o teclas en los ultimos
+    //   1,5 s (mover el mouse no cuenta);
+    // - como maximo uno cada 3 s.
+    // Si tras el aviso el borde no cambia, ya estaba bien y no se insiste.
     // ---------------------------------------------------------------
-    const lay = { base: null, seen: "", seenAt: 0, relayoutAt: 0, settleUntil: 0, sample: null, refresh: false, before: null, recent: [], pausedUntil: 0 };
+    const lay = { good: null, lastSig: "", lastChangeAt: 0, pending: null, autoAt: 0, recent: [], pausedUntil: 0 };
 
     function imageArea() {
       const vw = window.innerWidth;
@@ -868,18 +872,27 @@
       return null;
     }
 
-    // Firma barata de donde estan las imagenes (solo posiciones y tamanos;
-    // se mide 4 veces por segundo, asi que sin estilos ni recortes).
-    function fastSig() {
+    // Donde estan las imagenes, barato (solo posiciones y tamanos; se mide 4
+    // veces por segundo): la firma de todas y el borde exterior del conjunto.
+    function fastLayout() {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const min = 0.01 * vw * vh;
       const out = [];
+      let l = Infinity;
+      let t = Infinity;
+      let r = -Infinity;
+      let b = -Infinity;
       const scan = (doc, ox, oy, depth) => {
         for (const el of doc.querySelectorAll("canvas, img, video")) {
-          const r = el.getBoundingClientRect();
-          if (r.width * r.height < min) continue;
-          out.push([r.left + ox, r.top + oy, r.right + ox, r.bottom + oy].map(Math.round).join(","));
+          const q = el.getBoundingClientRect();
+          if (q.width * q.height < min) continue;
+          const x = [q.left + ox, q.top + oy, q.right + ox, q.bottom + oy].map(Math.round);
+          out.push(x.join(","));
+          l = Math.min(l, x[0]);
+          t = Math.min(t, x[1]);
+          r = Math.max(r, x[2]);
+          b = Math.max(b, x[3]);
         }
         if (depth > 3) return;
         for (const f of doc.querySelectorAll("iframe")) {
@@ -895,64 +908,55 @@
       try {
         scan(document, 0, 0, 0);
       } catch (e) {
-        return "";
+        return { sig: "", ext: "" };
       }
-      return out.length ? vw + "x" + vh + ":" + out.sort().join(";") : "";
+      if (!out.length) return { sig: "", ext: "" };
+      return { sig: out.sort().join(";"), ext: [l, t, r, b, vw, vh].join(",") };
     }
 
     function followLayout() {
-      if (!settings.keepInPlace || document.visibilityState !== "visible") return;
-      if (pointerDown) return; // arrastrando o midiendo: al soltar
+      if (!settings.keepInPlace || settings.followImages === false || document.visibilityState !== "visible") return;
       const now = Date.now();
-      if (lay.refresh && now < lay.relayoutAt + 450) return;
-      const sig = fastSig();
-      if (lay.refresh) {
-        // Respuesta de Synapse al aviso (medida apenas reacciona): eso es lo
-        // correcto. Lo que cambie DESPUES (otra imagen) se vuelve a corregir.
-        if (lay.sample === null) {
-          lay.sample = { sig, u: lay.before ? imageArea() : null };
-          return;
+      const cur = fastLayout();
+      if (cur.sig !== lay.lastSig) {
+        lay.lastSig = cur.sig;
+        lay.lastChangeAt = now;
+      }
+      const quietFor = now - lay.lastChangeAt;
+      // Tras un aviso: lo que quede cuando Synapse se calme es lo correcto.
+      if (lay.pending) {
+        if (quietFor < 1000 && now - lay.pending.at < 3000) return;
+        if (lay.pending.auto && cur.ext && cur.ext !== lay.pending.ext) {
+          send({ type: "pacs-dm:area-fix", result: "fixed", from: lay.pending.u, to: publicArea(imageArea()) });
         }
-        if (now < lay.settleUntil) return;
-        lay.refresh = false;
-        const ok = lay.sample;
-        if (lay.before && ok.sig && ok.sig !== lay.before.sig) {
-          send({ type: "pacs-dm:area-fix", result: "fixed", from: publicArea(lay.before.u), to: publicArea(ok.u) });
-        }
-        lay.before = null;
-        lay.seen = "";
-        // Si usaste el visor mientras tanto (p.ej. pusiste otra imagen), se
-        // revisa de nuevo en vez de dar por bueno lo que haya.
-        lay.base = inputAt > lay.relayoutAt ? "\u0000" : ok.sig;
+        lay.pending = null;
+        lay.good = cur.ext || null;
         return;
       }
-      if (lay.base === null || !sig) {
-        lay.base = sig; // primera vez, o sin imagenes (cargando)
+      if (!cur.ext) return; // sin imagenes (cargando)
+      if (lay.good === null) {
+        if (quietFor >= 1000) lay.good = cur.ext;
         return;
       }
-      if (sig === lay.base) {
-        lay.seen = "";
-        return;
-      }
-      // Synapse cambio alguna imagen: esperar a que termine de acomodar.
-      if (sig !== lay.seen) {
-        lay.seen = sig;
-        lay.seenAt = now;
-        return;
-      }
-      if (now - lay.seenAt < 400 || now < lay.pausedUntil) return;
-      // Bucle (cambia sola una y otra vez sin que uses el visor): pausa corta.
-      lay.recent = lay.recent.filter((t) => now - t < 15000 && t > inputAt);
-      if (lay.recent.length >= 6) {
+      if (cur.ext === lay.good) return; // cambios de adentro: no se toca
+      // Cambio el borde exterior: esperar a que Synapse termine y a que no
+      // estes usando el visor.
+      if (quietFor < 700 || pointerDown || now - inputAt < 1500) return;
+      if (now < lay.pausedUntil || now - lay.autoAt < 3000) return;
+      lay.recent = lay.recent.filter((x) => now - x < 60000);
+      if (lay.recent.length >= 8) {
+        // Cambia una y otra vez: se deja de insistir un minuto.
         lay.recent = [];
-        lay.pausedUntil = now + 15000;
-        lay.base = sig;
+        lay.pausedUntil = now + 60000;
+        lay.good = cur.ext;
         send({ type: "pacs-dm:area-fix", result: "gave-up", from: publicArea(imageArea()) });
         return;
       }
       lay.recent.push(now);
-      lay.before = { sig, u: imageArea() };
+      lay.autoAt = now;
+      const before = publicArea(imageArea());
       relayout("imagen");
+      if (lay.pending) Object.assign(lay.pending, { auto: true, ext: cur.ext, u: before });
     }
     setInterval(followLayout, 250);
     // Cada 3 s el background confirma que la ventana sigue donde la dejo el

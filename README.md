@@ -9,7 +9,18 @@ Se instala una vez y funciona sola. No cambia tu flujo de trabajo.
 
 ---
 
-## Novedad de la versión 2.0.5: ya no hay que apretar el botón al poner una imagen nueva
+## Novedad de la versión 2.0.6: no interrumpe selecciones ni mediciones
+
+Cada vez que la extensión le avisa a Synapse el tamaño de la ventana, Synapse se redibuja, y eso puede deseleccionar lo que tenías elegido o cancelar una medición a medio poner. La 2.0.5 avisaba demasiado seguido. Ahora:
+
+- Las imágenes se reacomodan **solo si cambió el borde exterior del área de imágenes** (el desfase al poner una imagen nueva). Los cambios de adentro (seleccionar algo, navegar por los estudios previos, una medición) no disparan nada.
+- **Nunca mientras usas el visor**: espera a que pasen 1,5 s sin clics, rueda ni teclas (mover el mouse no cuenta), y como máximo una vez cada 3 s.
+- Cuando Synapse intenta cambiar el tamaño de la ventana, se le manda **un solo** aviso en vez de tres.
+- Nueva opción **Reacomodar las imágenes cuando Synapse deja su área con otro tamaño**: si aun así te interrumpe, desactívala y usa el botón cuando haga falta.
+
+---
+
+## Versión 2.0.5: ya no hay que apretar el botón al poner una imagen nueva
 
 Con el diagnóstico de un equipo real (dos monitores verticales) se vio exactamente qué pasaba: la ventana del visor quedaba bien, pero **al poner una imagen nueva Synapse acomodaba las imágenes con otro tamaño** (por ejemplo, 10 px más cortas) y solo las corregía cuando recibía el aviso de "cambio de tamaño" que manda el botón de la extensión.
 
@@ -127,6 +138,7 @@ La página de **Opciones** muestra la escala de cada monitor y te avisa si algo 
 | Ubicar el visor en los monitores externos | Sí | Función principal. |
 | Ubicar desde que aparece la lanzadera | Sí | El visor nace con su tamaño y escala finales (recomendado). |
 | Mantener el visor siempre en su lugar | Sí | Si algo mueve, achica, maximiza o pone en pantalla completa la ventana, desplaza la página o deja la imagen fuera de la ventana, todo vuelve solo a su lugar. Desactívala solo si necesitas mover el visor a mano. |
+| Reacomodar las imágenes cuando Synapse deja su área con otro tamaño | Sí | Al poner una imagen nueva, corrige el desfase del área de imágenes (lo mismo que el botón). Nunca mientras haces clics o mides. |
 | Impedir que Synapse mueva, achique o ponga en pantalla completa la ventana | Sí | Evita que el "restaurar posición" o la pantalla completa de Synapse lo dejen en un monitor, y le avisa el tamaño real para que la imagen quede bien. |
 | Mantener el zoom en 100% | Sí | Synapse lo exige para medir. Bloquea Ctrl+rueda / Ctrl+ / Ctrl− en el visor. |
 | Recargar el visor solo si quedó mal | Sí | Solo si aún no lo usaste; si no, te avisa con botón. |

@@ -920,11 +920,11 @@ describe("PACS Dual Monitor (Chromium real + Synapse simulado)", { timeout: 6000
     await sleep(2000);
     assert.equal(await imageFits(page), false, "no se toca mientras arrastras");
     await page.mouse.up();
-    await waitFor(() => imageFits(page), { timeout: 3000, what: "reacomodada al soltar" });
+    await waitFor(() => imageFits(page), { timeout: 6000, what: "reacomodada al soltar" });
     // Un panel (imagen más chica a propósito, también tras el aviso): un solo
     // aviso y queda así, sin insistir.
     await page.evaluate(() => window.togglePanel());
-    await sleep(2500);
+    await sleep(5500);
     assert.deepEqual(await page.evaluate(() => window.__viewer.layout.w), await page.evaluate(() => Math.round(innerWidth * 0.6)));
     const n1 = await synthResizes(page);
     await sleep(3000);
@@ -941,13 +941,13 @@ describe("PACS Dual Monitor (Chromium real + Synapse simulado)", { timeout: 6000
       // El mouse se mueve todo el tiempo (leyendo la imagen).
       const t0 = Date.now();
       let fixed = false;
-      while (Date.now() - t0 < 3000 && !fixed) {
+      while (Date.now() - t0 < 5000 && !fixed) {
         await page.mouse.move(600 + ((Date.now() / 10) % 300), 500 + i * 20);
         fixed = await imageFits(page);
         await sleep(100);
       }
       assert.ok(fixed, `imagen corregida (vez ${i + 1}) sin dejar de mover el mouse`);
-      await sleep(800);
+      await sleep(2500);
     }
     await waitFor(async () => /Synapse acomodó las imágenes con otro tamaño[^\n]*\(vez n\.º 3\)/.test(await logText()), {
       timeout: 3000,
@@ -955,15 +955,31 @@ describe("PACS Dual Monitor (Chromium real + Synapse simulado)", { timeout: 6000
     });
   });
 
-  it("Z8) cambia el tamaño de UNA imagen sin cambiar el contorno total: también se corrige", async () => {
+  it("Z8) un cambio dentro del área de imágenes (p.ej. al seleccionar algo) no dispara ningún aviso a Synapse", async () => {
     await worklist.evaluate(() => window.openStudy("Z8", "popup", "layoutBug=inner"));
     const page = await waitViewer("Z8");
-    await sleep(2500);
-    const vp2Fits = () => page.evaluate(() => window.__viewer.vp2 && window.__viewer.vp2.h === Math.round(innerHeight * 0.4));
-    await waitFor(vp2Fits, { timeout: 3000, what: "segundo visor bien al abrir" });
-    await page.evaluate(() => window.changeImage());
-    assert.equal(await vp2Fits(), false);
-    await waitFor(vp2Fits, { timeout: 3000, what: "segundo visor corregido" });
+    await sleep(3000);
+    const n0 = await synthResizes(page);
+    await page.evaluate(() => window.changeImage()); // cambia un visor de adentro; el borde exterior no
+    await sleep(3500);
+    assert.equal(await synthResizes(page), n0, "no se redibuja a Synapse por un cambio interno");
+  });
+
+  it("Z9) una medición en curso (clics seguidos) no se interrumpe: el reacomodo espera a que pares", async () => {
+    await worklist.evaluate(() => window.openStudy("Z9", "popup", "layoutBug=short"));
+    const page = await waitViewer("Z9");
+    await sleep(3000);
+    await page.evaluate(() => window.changeImage()); // la imagen queda 10 px más corta
+    const n0 = await synthResizes(page);
+    // Poniendo una medición: un clic cada 0,7 s durante 5 s.
+    for (let i = 0; i < 7; i++) {
+      await page.mouse.click(800 + i * 15, 450);
+      await sleep(700);
+    }
+    assert.equal(await synthResizes(page), n0, "ningún aviso mientras haces clics");
+    assert.equal(await imageFits(page), false);
+    // Al parar, se corrige.
+    await waitFor(() => imageFits(page), { timeout: 4000, what: "corregida al parar" });
   });
 
   it("Z3) cambiar imágenes muy seguido nunca detiene el aviso del tamaño real; solo un bucle real de Synapse lo pausa", async () => {

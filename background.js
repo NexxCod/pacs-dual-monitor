@@ -48,6 +48,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   singleMonitorFallback: false, // si hay un solo externo, usarlo solo
   invisibleBorder: 7, // borde invisible de Windows (px)
   keepInPlace: true, // mantener SIEMPRE el visor en su lugar
+  followImages: true, // reacomodar las imagenes si Synapse deja su area con otro tamano
   guardSeconds: 12, // si no se mantiene siempre: segundos de guardia tras cargar
   displayIds: [], // monitores elegidos a mano ([] = automatico)
 });

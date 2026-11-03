@@ -56,11 +56,11 @@
     } catch (e) { /* nada */ }
   });
 
-  // Tras una llamada bloqueada: avisar a Synapse el tamano real ("resize"),
-  // varias veces porque Synapse puede terminar de acomodar la imagen un poco
-  // despues. Siempre, salvo un bucle real: Synapse vuelve a pedir el cambio
-  // apenas recibe el aviso, una y otra vez, sin que hayas tocado el visor.
-  // Cambiar imagenes o estudios (aunque sea muy seguido) nunca lo detiene.
+  // Tras una llamada bloqueada: avisar a Synapse el tamano real con UN evento
+  // "resize" (como si la ventana hubiera cambiado), poco despues de su ultimo
+  // intento. Uno solo: cada aviso hace que Synapse se redibuje y puede cancelar
+  // una seleccion o una medicion. Siempre, salvo un bucle real: Synapse vuelve
+  // a pedir el cambio apenas recibe el aviso, sin que hayas tocado el visor.
   let lastInputAt = 0;
   for (const type of ["pointerdown", "keydown", "wheel"]) {
     window.addEventListener(
@@ -89,7 +89,7 @@
       return;
     }
     resyncTimers.forEach(clearTimeout);
-    resyncTimers = [150, 600, 1500].map((ms) =>
+    resyncTimers = [150].map((ms) =>
       setTimeout(() => {
         lastResyncAt = Date.now();
         stats.resyncs++;
