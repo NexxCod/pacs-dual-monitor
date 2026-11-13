@@ -350,6 +350,7 @@
   let inputSentAt = 0;
   let pointerDown = false; // boton del mouse apretado (arrastrando, midiendo...)
   let afterPointerUp = null; // reacomodo pendiente hasta soltar el mouse
+  let pointerAt = 0; // ultimo clic (apretar/soltar); la rueda no cuenta
   // Cualquier uso del visor (tambien dentro de iframes) se informa al
   // background: con el visor en uso nunca se recarga solo, solo se avisa.
   function markInput(e) {
@@ -364,6 +365,7 @@
   }
   function noteInput(type) {
     inputAt = Date.now();
+    if (/^pointer/.test(type)) pointerAt = inputAt;
     reportInput();
     if (type === "pointerdown") pointerDown = true;
     else if (type === "pointerup" || type === "pointercancel") {
@@ -434,6 +436,129 @@
     }
     window.addEventListener("mousemove", measureViewport, { capture: true, passive: true });
     watchWebgl();
+    watchSeriesDrop();
+  }
+
+  // ===================================================================
+  // Serie arrastrada desde la barra de miniaturas y soltada en el visor
+  // ===================================================================
+  // Al soltar una serie, Synapse reacomoda el visor pero se queda con la
+  // posicion ANTERIOR de la imagen para traducir el mouse: la herramienta
+  // (flecha, regla) queda corrida respecto de la punta del mouse, la misma
+  // distancia en toda la imagen, hasta que algo le avisa un "resize" (como el
+  // boton de la extension). Aqui se detecta ese arrastre (empieza fuera de las
+  // imagenes grandes -p.ej. en una miniatura- y termina sobre una) y se le pide
+  // a Synapse recalcular en cuanto termina de acomodarse.
+  function topPoint(e) {
+    let x = e.clientX;
+    let y = e.clientY;
+    let w = window;
+    try {
+      while (w !== w.top) {
+        const fe = w.frameElement;
+        if (!fe) return null;
+        const r = fe.getBoundingClientRect();
+        x += r.left + fe.clientLeft;
+        y += r.top + fe.clientTop;
+        w = w.parent;
+      }
+    } catch (err) {
+      return null;
+    }
+    return { x, y };
+  }
+  // Canvas/imagenes grandes (las del visor, no las miniaturas), en
+  // coordenadas de la pagina principal.
+  function bigMediaRects() {
+    const out = [];
+    let top;
+    try {
+      top = window.top;
+      void top.document;
+    } catch (e) {
+      return out;
+    }
+    const min = 0.01 * top.innerWidth * top.innerHeight;
+    const scan = (doc, ox, oy, depth) => {
+      for (const el of doc.querySelectorAll("canvas, img, video")) {
+        const q = el.getBoundingClientRect();
+        if (q.width * q.height < min) continue;
+        out.push({ l: q.left + ox, t: q.top + oy, r: q.right + ox, b: q.bottom + oy });
+      }
+      if (depth > 3) return;
+      for (const f of doc.querySelectorAll("iframe")) {
+        let inner = null;
+        try {
+          inner = f.contentDocument;
+        } catch (e) { /* otro origen */ }
+        if (!inner) continue;
+        const fr = f.getBoundingClientRect();
+        scan(inner, fr.left + ox + f.clientLeft, fr.top + oy + f.clientTop, depth + 1);
+      }
+    };
+    try {
+      scan(top.document, 0, 0, 0);
+    } catch (e) { /* nada */ }
+    return out;
+  }
+  const insideAny = (p, rects) => !!p && rects.some((r) => p.x >= r.l && p.x <= r.r && p.y >= r.t && p.y <= r.b);
+  const isMedia = (el) => !!el && /^(CANVAS|IMG|VIDEO)$/.test(el.tagName || "");
+
+  function watchSeriesDrop() {
+    let start = null;
+    window.addEventListener(
+      "pointerdown",
+      (e) => {
+        start = null;
+        if (!e.isTrusted || e.button !== 0) return;
+        try {
+          const top = window.top;
+          const min = 0.01 * top.innerWidth * top.innerHeight;
+          const t = e.target;
+          let small = false;
+          if (isMedia(t)) {
+            const r = t.getBoundingClientRect();
+            small = r.width * r.height < min; // una miniatura
+          }
+          const p = topPoint(e);
+          const onImage = !small && insideAny(p, bigMediaRects());
+          start = { p, sx: e.screenX, sy: e.screenY, onImage };
+        } catch (err) { /* nada */ }
+      },
+      { capture: true, passive: true }
+    );
+    window.addEventListener(
+      "pointerup",
+      (e) => {
+        const s = start;
+        start = null;
+        if (!e.isTrusted || !s || s.onImage) return; // medir, mover, ventanear: no
+        const p = topPoint(e);
+        // Un clic no es un arrastre (distancia en la pagina principal; si no
+        // se puede calcular, en la pantalla).
+        const moved = p && s.p ? Math.hypot(p.x - s.p.x, p.y - s.p.y) : Math.hypot(e.screenX - s.sx, e.screenY - s.sy);
+        if (moved < 24) return;
+        if (insideAny(p, bigMediaRects())) seriesDropped("arrastre");
+      },
+      { capture: true, passive: true }
+    );
+    // Arrastre nativo del navegador (si Synapse lo usa): llega "drop".
+    window.addEventListener(
+      "drop",
+      (e) => {
+        if (e.isTrusted && insideAny(topPoint(e), bigMediaRects())) seriesDropped("drop");
+      },
+      true
+    );
+  }
+  function seriesDropped(how) {
+    if (isTop) {
+      if (viewer) viewer.afterSeriesDrop(how);
+      return;
+    }
+    try {
+      window.top.dispatchEvent(new CustomEvent("pacs-dm:frame-drop", { detail: how }));
+    } catch (err) { /* iframe de otro origen */ }
   }
 
   // Donde quedo DE VERDAD el area de la pagina del visor en la pantalla. Un
@@ -798,9 +923,16 @@
         } catch (e) { /* nada */ }
       };
       // Cada aviso hace que Synapse se redibuje (y puede cancelar una
-      // seleccion o una medicion a medio poner): uno solo, salvo el boton.
+      // seleccion o una medicion a medio poner): uno solo, salvo el boton y
+      // tras soltar una serie (ahi se imita exactamente al boton, que es lo
+      // que corrige el desfase del mouse).
       fire();
-      if (manual) setTimeout(fire, 300);
+      if (manual || why === "serie") setTimeout(fire, 300);
+      // El boton poco despues de soltar una serie = el reacomodo automatico
+      // no bastó (para el diagnostico).
+      if (manual && drop.lastAt && Date.now() - drop.lastAt < 120000) {
+        send({ type: "pacs-dm:series-drop", event: "button-after", secs: Math.round((Date.now() - drop.lastAt) / 100) / 10, fixed: drop.lastFixed });
+      }
       scheduleReport(1500, true);
       // Lo que Synapse deje tras este aviso (cuando se calme) es lo correcto:
       // el seguidor de imagenes lo toma como base.
@@ -827,6 +959,52 @@
     // Si tras el aviso el borde no cambia, ya estaba bien y no se insiste.
     // ---------------------------------------------------------------
     const lay = { good: null, lastSig: "", lastChangeAt: 0, pending: null, autoAt: 0, recent: [], pausedUntil: 0 };
+
+    // ---------------------------------------------------------------
+    // Tras soltar una serie: esperar a que Synapse termine de acomodarla y
+    // pedirle recalcular (como el boton). Sin esto, la herramienta queda
+    // corrida respecto del mouse hasta apretar el boton.
+    // - Si el visor cambia (aparece la serie): 0,4 s despues del ultimo cambio.
+    // - Si no cambia nada visible: igual, 0,9 s despues de soltar.
+    // - Nunca con el mouse apretado (midiendo, arrastrando) ni con un clic en
+    //   los ultimos 0,6 s; la rueda (cambiar de corte) no lo retrasa.
+    // - Si sigues haciendo clics sin pausa, a los 8 s se hace igual al soltar.
+    // ---------------------------------------------------------------
+    const drop = { armed: null, timer: null, lastAt: 0, lastFixed: false, count: 0 };
+    function afterSeriesDrop(how) {
+      drop.lastAt = Date.now();
+      drop.lastFixed = false;
+      drop.count++;
+      if (!settings.keepInPlace || settings.followImages === false) return;
+      drop.armed = { at: Date.now(), how, sig: fastLayout().sig, changedAt: 0, changes: 0 };
+      if (!drop.timer) drop.timer = setInterval(dropTick, 100);
+    }
+    function dropTick() {
+      const a = drop.armed;
+      if (!a) {
+        clearInterval(drop.timer);
+        drop.timer = null;
+        return;
+      }
+      const now = Date.now();
+      const age = now - a.at;
+      const sig = fastLayout().sig;
+      if (sig !== a.sig) {
+        a.sig = sig;
+        a.changedAt = now;
+        a.changes++;
+        if (age < 8000) return;
+      }
+      if (pointerDown) return;
+      const clickQuiet = now - pointerAt >= 600;
+      const ready = a.changedAt ? now - a.changedAt >= 400 && clickQuiet : age >= 900 && clickQuiet;
+      if (!ready && age < 8000) return;
+      drop.armed = null;
+      drop.lastFixed = true;
+      relayout("serie");
+      send({ type: "pacs-dm:series-drop", event: "fixed", how: a.how, waitMs: age, changed: a.changes > 0 });
+    }
+    if (isTop) window.addEventListener("pacs-dm:frame-drop", (e) => afterSeriesDrop(String(e.detail || "iframe")));
 
     function imageArea() {
       const vw = window.innerWidth;
@@ -1025,6 +1203,7 @@
       relayout,
       report,
       layout,
+      afterSeriesDrop,
       onBlockedCall() {
         blockedCalls++;
       },

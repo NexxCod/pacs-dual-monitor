@@ -1106,7 +1106,7 @@ describe("PACS Dual Monitor (Chromium real + Synapse simulado)", { timeout: 6000
     assert.equal(viewerPages().length, 1, "un solo visor");
     assert.ok(first.isClosed() || first === page, "el visor anterior se reemplazó en la misma ventana");
     const log = await logText();
-    assert.doesNotMatch(log, /abierta en otra ventana/, "sin el aviso de Synapse");
+    assert.doesNotMatch(log, /Synapse muestra "abierta en otra ventana"/, "sin el aviso de Synapse");
     assert.match(log, /Registro «Viewer» de Synapse liberado al salir del visor/);
     assert.ok(secs < 5, `abrió en ${secs}s`);
     // La anotación nueva es del visor nuevo.
@@ -1122,10 +1122,64 @@ describe("PACS Dual Monitor (Chromium real + Synapse simulado)", { timeout: 6000
     await worklist.evaluate(() => window.openInSynapse("AB2", "dcm=1"));
     await waitViewer("AB2", { timeout: 20000 });
     const log = await logText();
-    assert.match(log, /abierta en otra ventana/);
+    assert.match(log, /Synapse muestra "abierta en otra ventana"/);
     assert.match(log, /Registro «Viewer» de Synapse de hace [\d.]+ s: vence en [\d.]+ s/);
     assert.match(log, /Estudio abierto: la lanzadera abrió el visor \([\d.]+s, intento 2\)/, "un solo reintento");
     assert.doesNotMatch(log, /liberado al salir del visor/);
+  });
+
+  // Arrastra la primera miniatura de la barra y la suelta en el centro de la imagen.
+  async function dropSeries(page) {
+    const r = await page.evaluate(() => {
+      const t = document.querySelector("#bar .th").getBoundingClientRect();
+      const v = document.getElementById("vp").getBoundingClientRect();
+      return { tx: t.left + t.width / 2, ty: t.top + t.height / 2, vx: v.left + v.width / 2, vy: v.top + v.height / 2 };
+    });
+    await page.mouse.move(r.tx, r.ty);
+    await page.mouse.down();
+    await page.mouse.move((r.tx + r.vx) / 2, (r.ty + r.vy) / 2, { steps: 8 });
+    await page.mouse.move(r.vx, r.vy, { steps: 8 });
+    await page.mouse.up();
+  }
+
+  for (const mode of ["moved", "hidden"]) {
+    it(`AC-${mode}) soltar una serie desde la barra de miniaturas: la herramienta vuelve a calzar con el mouse sin apretar el botón`, async () => {
+      await worklist.evaluate((m) => window.openStudy("AC" + m, "popup", "thumbs=" + m), mode);
+      const page = await waitViewer("AC" + mode);
+      await sleep(1500);
+      assert.equal(await page.evaluate(() => window.__viewer.mouseError()), 0, "calza al abrir");
+      await dropSeries(page);
+      const t0 = Date.now();
+      await waitFor(async () => (await page.evaluate(() => window.__viewer.drops)) === 1, { what: "serie soltada" });
+      // Synapse queda con la posición vieja: la herramienta se corre respecto del mouse...
+      await waitFor(async () => (await page.evaluate(() => window.__viewer.mouseError())) > 0, { timeout: 1000, interval: 20, what: "el desfase" });
+      // ...y la extensión lo corrige sola, antes de lo que tardaba el seguidor de imágenes (1,5 s sin clics).
+      await waitFor(async () => (await page.evaluate(() => window.__viewer.mouseError())) === 0, {
+        timeout: 3000,
+        interval: 50,
+        what: "que la herramienta vuelva a calzar con el mouse",
+      });
+      const secs = (Date.now() - t0) / 1000;
+      assert.ok(secs < 1.45, `corregido en ${secs}s`);
+      await waitFor(async () => /Serie soltada en el visor: Synapse recalcula la posición del mouse/.test(await logText()), { what: "registro" });
+    });
+  }
+
+  it("AD) medir o arrastrar sobre la imagen, o un clic en una miniatura, no se toman como serie soltada", async () => {
+    await worklist.evaluate(() => window.openStudy("AD1", "popup", "thumbs=hidden"));
+    const page = await waitViewer("AD1");
+    await sleep(1500);
+    const before = await synthResizes(page);
+    const v = await page.evaluate(() => document.getElementById("vp").getBoundingClientRect().toJSON());
+    await page.mouse.move(v.left + 200, v.top + 200);
+    await page.mouse.down();
+    await page.mouse.move(v.left + 500, v.top + 400, { steps: 10 });
+    await page.mouse.up();
+    const t = await page.evaluate(() => document.querySelector("#bar .th").getBoundingClientRect().toJSON());
+    await page.mouse.click(t.left + 20, t.top + 20);
+    await sleep(2000);
+    assert.equal(await synthResizes(page), before, "ningún aviso a Synapse");
+    assert.doesNotMatch(await logText(), /Serie soltada/);
   });
 
 });

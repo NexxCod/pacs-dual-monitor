@@ -9,7 +9,20 @@ Se instala una vez y funciona sola. No cambia tu flujo de trabajo.
 
 ---
 
-## Novedad de la versión 2.0.7: adiós al aviso «abierta en otra ventana» al apretar A
+## Novedad de la versión 2.0.8: la herramienta de medición calza con el mouse al soltar una serie
+
+**Síntoma:** después de arrastrar una serie desde la barra de miniaturas al visor, a veces la punta de la flecha o de la regla no coincidía con la punta del mouse: corrida la misma distancia en toda la imagen. Las mediciones quedaban imprecisas hasta apretar el botón de la extensión.
+
+**Causa:** al soltar la serie, Synapse reacomoda el visor, pero para traducir el mouse a la imagen sigue usando la posición que tenía antes. Solo la recalcula cuando recibe el aviso de "cambio de tamaño" que manda el botón. El reacomodo automático de la 2.0.6 no alcanzaba: solo actuaba si cambiaba el borde exterior de las imágenes y esperaba 1,5 s sin clics.
+
+- La extensión detecta el arrastre de una serie (empieza fuera de las imágenes grandes, por ejemplo en una miniatura, y termina sobre una) y, **apenas Synapse termina de acomodarla (0,5–1 s)**, le pide recalcular exactamente como el botón.
+- **Nunca** con el mouse apretado ni justo después de un clic; cambiar de corte con la rueda no lo retrasa. Medir, mover o ventanear sobre la imagen, o un clic en una miniatura, no lo activan.
+- Si igual tienes que apretar el botón después de soltar una serie, el registro de *Opciones* lo anota (*"Botón usado X s después de soltar una serie"*): copia el diagnóstico y envíamelo.
+- El respaldo de la 2.0.7 solo ajusta el reintento cuando el aviso lo explica la anotación «Viewer» vigente; ante otro candado se mantiene la espera creciente.
+
+---
+
+## Versión 2.0.7: adiós al aviso «abierta en otra ventana» al apretar A
 
 **Causa (verificada en el Synapse real del HSJD):** el visor de Synapse se anota en el navegador como «Viewer» y renueva esa anotación cada 2,8 s; la lanzadera da por abierto un visor si la anotación tiene menos de 6 s. Al salir, el visor deja de renovarla **pero no la borra**. Y el botón **A** del CWM abre el estudio **en la misma ventana** del visor (la ventana llamada «Synapse»): el visor se va, entra la lanzadera y, durante esos segundos, ve la anotación del visor que acaba de irse. Por eso mostraba *«La aplicación se encuentra abierta en otra ventana. El contenido se actualizará con el contexto nuevo.»* y le mandaba el estudio a un visor que ya no existía (la extensión recargaba hasta que la anotación vencía). Pasaba lo mismo al cerrar el visor y abrir otro estudio enseguida.
 
@@ -148,7 +161,7 @@ La página de **Opciones** muestra la escala de cada monitor y te avisa si algo 
 | Ubicar el visor en los monitores externos | Sí | Función principal. |
 | Ubicar desde que aparece la lanzadera | Sí | El visor nace con su tamaño y escala finales (recomendado). |
 | Mantener el visor siempre en su lugar | Sí | Si algo mueve, achica, maximiza o pone en pantalla completa la ventana, desplaza la página o deja la imagen fuera de la ventana, todo vuelve solo a su lugar. Desactívala solo si necesitas mover el visor a mano. |
-| Reacomodar las imágenes cuando Synapse deja su área con otro tamaño | Sí | Al poner una imagen nueva, corrige el desfase del área de imágenes (lo mismo que el botón). Nunca mientras haces clics o mides. |
+| Reacomodar las imágenes cuando Synapse deja su área con otro tamaño | Sí | Al poner una imagen nueva, corrige el desfase del área de imágenes (lo mismo que el botón), y siempre al soltar una serie desde la barra de miniaturas para que la herramienta calce con el mouse (2.0.8). Nunca mientras haces clics o mides. |
 | Impedir que Synapse mueva, achique o ponga en pantalla completa la ventana | Sí | Evita que el "restaurar posición" o la pantalla completa de Synapse lo dejen en un monitor, y le avisa el tamaño real para que la imagen quede bien. |
 | Mantener el zoom en 100% | Sí | Synapse lo exige para medir. Bloquea Ctrl+rueda / Ctrl+ / Ctrl− en el visor. |
 | Recargar el visor solo si quedó mal | Sí | Solo si aún no lo usaste; si no, te avisa con botón. |

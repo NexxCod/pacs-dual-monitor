@@ -1128,12 +1128,19 @@ async function handleWarning(L) {
     // el respaldo). Synapse lo da por vivo 6 s desde su ultimo latido: en vez
     // de recargar a ciegas varias veces, se reintenta justo cuando vence.
     const delayMs = await staleLockDelay(L.tabId);
-    await retryLaunch(L, "no hay ningún visor abierto (registro del visor anterior aún vigente)", delayMs);
+    await retryLaunch(
+      L,
+      delayMs != null
+        ? "no hay ningún visor abierto (registro «Viewer» del visor anterior aún vigente)"
+        : "no hay ningún visor abierto (el candado de Synapse quedó pegado)",
+      delayMs
+    );
   }
 }
 
-// Cuanto falta para que venza el registro «Viewer» que ve la lanzadera (null
-// si no se pudo saber: se usan los tiempos de reintento normales).
+// Cuanto falta para que venza el registro «Viewer» que ve la lanzadera. null
+// si no hay registro vigente (el aviso tiene otra causa) o no se pudo saber:
+// entonces se usan los tiempos de reintento normales (espera creciente).
 async function staleLockDelay(tabId) {
   let info = null;
   try {
@@ -1141,9 +1148,9 @@ async function staleLockDelay(tabId) {
   } catch (e) {
     info = null;
   }
-  if (!info || info.error) return null;
+  if (!info || info.error || !info.exists || info.ageMs == null) return null;
   const alive = Number(info.aliveMs) || T.viewerAliveMs;
-  if (!info.exists || info.ageMs == null) return 150;
+  if (info.ageMs >= alive) return null; // ya vencido: no explica el aviso
   const left = Math.max(0, alive - info.ageMs);
   log("info", `Registro «Viewer» de Synapse de hace ${Math.round(info.ageMs / 100) / 10} s: vence en ${Math.round(left / 100) / 10} s; se reintenta entonces.`);
   return Math.min(alive + T.lockMarginMs, left + T.lockMarginMs);
@@ -1675,6 +1682,33 @@ async function handleMessage(msg, sender) {
       await chrome.storage.local.remove("frameInsets");
       log("info", "Bordes de la ventana: se volverán a medir con el próximo visor.");
       return { ok: true, insets: effectiveInsets() };
+    case "pacs-dm:series-drop": {
+      // Serie soltada desde la barra de miniaturas: Synapse recalcula la
+      // posicion de la imagen para el mouse (como con el boton).
+      if (tabId == null) return;
+      const rec = state.managed[tabId];
+      if (msg.event === "fixed") {
+        const n = ((rec && rec.dropFixes) || 0) + 1;
+        if (rec) upsertManaged(tabId, { dropFixes: n });
+        if (n <= 10 || n % 10 === 0) {
+          log(
+            "info",
+            `Serie soltada en el visor: Synapse recalcula la posición del mouse sobre la imagen ` +
+              `(${Math.round((Number(msg.waitMs) || 0) / 100) / 10} s después de soltar${msg.changed ? ", tras acomodar la serie" : ""}; vez n.º ${n}).`
+          );
+        }
+      } else if (msg.event === "button-after") {
+        const n = ((rec && rec.buttonAfterDrop) || 0) + 1;
+        if (rec) upsertManaged(tabId, { buttonAfterDrop: n });
+        log(
+          "warn",
+          `Botón usado ${msg.secs} s después de soltar una serie` +
+            (msg.fixed ? " (el reacomodo automático ya se había hecho y no bastó)" : " (antes del reacomodo automático)") +
+            ` — vez n.º ${n}.`
+        );
+      }
+      return;
+    }
     case "pacs-dm:lock-event": {
       // viewer-lock.js libero el registro «Viewer» de Synapse al salir del visor.
       const ev = msg.event || {};

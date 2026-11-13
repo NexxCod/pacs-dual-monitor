@@ -28,6 +28,13 @@
 //     latido); la lanzadera da el visor por vivo si la hora tiene < 6 s.
 //     window.openInSynapse(id, extra) en la worklist abre el estudio en la
 //     ventana llamada "Synapse" (como el boton A del CWM: misma ventana).
+//   thumbs=moved|hidden: barra de miniaturas arriba y la imagen debajo. Como
+//     el Synapse real, traduce el mouse con la posicion de la imagen que
+//     guardo en el ultimo "resize". Al arrastrar una miniatura y soltarla
+//     sobre la imagen: "moved" achica la barra (la imagen sube 40 px) y
+//     "hidden" se queda con una posicion 25 px corrida sin cambio visible.
+//     window.__viewer.mouseError() = desfase actual (px) entre el mouse y la
+//     herramienta; un resize lo corrige.
 // - /img                    datos de imagen (20 KB).
 
 const https = require("node:https");
@@ -202,6 +209,32 @@ const VIEWER = `<!doctype html><html><head><meta charset="utf-8"><title>Visor</t
     S.webgl = !!ctx;
     var ext = ctx && ctx.getExtension('WEBGL_lose_context');
     S.loseContext = function () { if (ext) ext.loseContext(); return !!ext; };
+  }
+  if (params.has('thumbs')) {
+    var tmode = params.get('thumbs');
+    var bar = document.createElement('div'); bar.id = 'bar';
+    bar.style.cssText = 'position:absolute;left:0;right:0;top:0;height:120px;background:#333;display:flex;gap:8px;padding:8px;box-sizing:border-box';
+    for (var k = 0; k < 3; k++) { var th = document.createElement('canvas'); th.className = 'th'; th.width = 60; th.height = 60; th.style.cssText = 'width:60px;height:60px;background:#888'; bar.appendChild(th); }
+    document.body.appendChild(bar);
+    c.style.top = '120px'; c.style.height = 'calc(100% - 120px)';
+    var cache = function () {
+      var r = c.getBoundingClientRect(); S.cache = { left: r.left, top: r.top };
+      c.width = Math.round(r.width * devicePixelRatio); c.height = Math.round(r.height * devicePixelRatio); draw();
+    };
+    document.addEventListener('DOMContentLoaded', cache);
+    addEventListener('resize', cache);
+    var dragging = false; S.drops = 0;
+    bar.addEventListener('mousedown', function (e) { if (e.target.className === 'th') dragging = true; });
+    addEventListener('mouseup', function (e) {
+      if (!dragging) return; dragging = false;
+      if (e.target !== c) return;
+      S.drops++;
+      setTimeout(function () {
+        if (tmode === 'moved') { bar.style.height = '80px'; c.style.top = '80px'; c.style.height = 'calc(100% - 80px)'; }
+        else S.cache = { left: S.cache.left, top: S.cache.top + 25 };
+      }, 150);
+    });
+    S.mouseError = function () { var r = c.getBoundingClientRect(); return Math.round(Math.hypot(r.left - S.cache.left, r.top - S.cache.top)); };
   }
   addEventListener('load', function () {
     S.loaded = Date.now() - S.t0;
