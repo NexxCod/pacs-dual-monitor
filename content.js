@@ -16,6 +16,8 @@
 //   y si Synapse deja la imagen fuera de la ventana (o mucho mas chica) con
 //   el visor quieto, le pide reacomodarla, como el boton de la extension.
 // - Muestra los avisos de la extension (esquina inferior izquierda).
+// - Pasa la opcion «liberar el registro del visor» a viewer-lock.js e informa
+//   cuanto le queda al registro «Viewer» de Synapse (para reintentar a tiempo).
 
 (() => {
   "use strict";
@@ -51,7 +53,14 @@
   // Inicio real del documento (reloj absoluto), aunque el script se inyecte tarde.
   const docStart = Math.round(performance.timeOrigin || pageStart);
 
-  const DEFAULTS = { blockPageResize: true, forceZoom100: true, showNotices: true, keepInPlace: true, followImages: true };
+  const DEFAULTS = {
+    blockPageResize: true,
+    forceZoom100: true,
+    showNotices: true,
+    keepInPlace: true,
+    followImages: true,
+    releaseViewerLock: true,
+  };
   let settings = Object.assign({}, DEFAULTS);
 
   function send(msg) {
@@ -69,7 +78,10 @@
     try {
       window.dispatchEvent(
         new CustomEvent("pacs-dm:config", {
-          detail: JSON.stringify({ allowResize: !settings.blockPageResize }),
+          detail: JSON.stringify({
+            allowResize: !settings.blockPageResize,
+            releaseViewerLock: settings.releaseViewerLock !== false,
+          }),
         })
       );
     } catch (e) { /* nada */ }
@@ -296,6 +308,39 @@
   })();
 
   if (isTop && IS_LAUNCHER) startHeartbeat();
+
+  // ===================================================================
+  // Registro «Viewer» de Synapse (ver viewer-lock.js)
+  // ===================================================================
+  // Vigencia del registro segun Synapse: un visor esta "vivo" si renovo su
+  // registro hace menos de 6 s (lo renueva cada 2,8 s).
+  const VIEWER_ALIVE_MS = 6000;
+  function viewerLockInfo() {
+    const out = { exists: false, ageMs: null, aliveMs: VIEWER_ALIVE_MS };
+    try {
+      const ls = window.localStorage;
+      for (let i = 0; i < ls.length; i++) {
+        const k = ls.key(i);
+        if (!k || !k.startsWith("dcm-cc-") || !k.endsWith("\tViewer")) continue;
+        const t = Number(String(ls.getItem(k) || "").split("\t")[4]) || 0;
+        const age = t ? Date.now() - t : null;
+        out.exists = true;
+        if (age != null && (out.ageMs == null || age < out.ageMs)) out.ageMs = age;
+      }
+    } catch (e) {
+      out.error = true;
+    }
+    return out;
+  }
+
+  // El registro se libera al salir de la pagina (viewer-lock.js); se informa
+  // al background solo para el registro de diagnostico.
+  window.addEventListener("pacs-dm:lock", (e) => {
+    try {
+      const data = JSON.parse(e.detail);
+      send({ type: "pacs-dm:lock-event", event: data, role: role(), frame: isTop ? "top" : "sub" });
+    } catch (err) { /* nada */ }
+  });
 
   // ===================================================================
   // Zoom accidental del navegador (Ctrl+rueda, Ctrl +/-) en el visor
@@ -1030,6 +1075,9 @@
           return;
         case "pacs-dm:get-layout":
           sendResponse(viewer ? viewer.layout() : null);
+          return;
+        case "pacs-dm:get-viewer-lock":
+          sendResponse(viewerLockInfo());
           return;
         default:
           return;

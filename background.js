@@ -23,9 +23,14 @@
 //    sigue hasta confirmar que un visor lo cargo. Si Synapse muestra "abierta
 //    en otra ventana": se trae al frente el visor existente y se verifica que
 //    el estudio llegue; si no llega (visor zombie) se cierra y se reintenta;
-//    si no hay visor (candado pegado) se reintenta con espera creciente; si
-//    todo falla, se avisa en pantalla. Tambien se recupera el visor que queda
-//    en negro por perdida del contexto grafico o error de red.
+//    si no hay visor (candado pegado) se reintenta justo cuando vence el
+//    registro del visor anterior; si todo falla, se avisa en pantalla. Tambien
+//    se recupera el visor que queda en negro por perdida del contexto grafico
+//    o error de red.
+//    La causa mas comun del aviso se evita de raiz (viewer-lock.js): el boton
+//    «A» del CWM abre el estudio en la misma ventana del visor, y Synapse no
+//    borra el registro «Viewer» al salir, asi que la lanzadera lo veia "vivo"
+//    hasta 6 s. Ahora se libera al salir del visor.
 
 importScripts("lib/geometry.js");
 const G = self.PacsGeometry;
@@ -47,6 +52,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   showNotices: true, // avisos en pantalla
   singleMonitorFallback: false, // si hay un solo externo, usarlo solo
   invisibleBorder: 7, // borde invisible de Windows (px)
+  releaseViewerLock: true, // liberar el registro «Viewer» de Synapse al salir del visor
   keepInPlace: true, // mantener SIEMPRE el visor en su lugar
   followImages: true, // reacomodar las imagenes si Synapse deja su area con otro tamano
   guardSeconds: 12, // si no se mantiene siempre: segundos de guardia tras cargar
@@ -70,6 +76,8 @@ const T = {
   launcherStuckMs: 20000, // lanzadera sin aviso que no avanza
   launchMaxAttempts: 3,
   retryDelayMs: [0, 1200, 3000, 5000],
+  viewerAliveMs: 6000, // Synapse da por vivo un visor que renovo su registro hace menos de esto
+  lockMarginMs: 350, // margen tras el vencimiento del registro antes de reintentar
   activityTimeoutMs: 1500,
   inUseMs: 5000, // un visor con uso en estos ms no se cierra como huerfano
   reloadCooldownMs: 120000,
@@ -1115,8 +1123,30 @@ async function handleWarning(L) {
     noticeTab(L.tabId, "error", text, { sticky: true, key: "launch-failed" });
     setAlert("launch", "error", "Synapse cree que hay otro visor abierto (no está en este Chrome).");
   } else {
-    await retryLaunch(L, "no hay ningún visor abierto (el candado de Synapse quedó pegado)");
+    // Ningun visor en este Chrome: el registro «Viewer» de Synapse es del
+    // visor que acaba de irse (normalmente lo libera viewer-lock.js; esto es
+    // el respaldo). Synapse lo da por vivo 6 s desde su ultimo latido: en vez
+    // de recargar a ciegas varias veces, se reintenta justo cuando vence.
+    const delayMs = await staleLockDelay(L.tabId);
+    await retryLaunch(L, "no hay ningún visor abierto (registro del visor anterior aún vigente)", delayMs);
   }
+}
+
+// Cuanto falta para que venza el registro «Viewer» que ve la lanzadera (null
+// si no se pudo saber: se usan los tiempos de reintento normales).
+async function staleLockDelay(tabId) {
+  let info = null;
+  try {
+    info = await withTimeout(chrome.tabs.sendMessage(tabId, { type: "pacs-dm:get-viewer-lock" }, { frameId: 0 }), T.activityTimeoutMs);
+  } catch (e) {
+    info = null;
+  }
+  if (!info || info.error) return null;
+  const alive = Number(info.aliveMs) || T.viewerAliveMs;
+  if (!info.exists || info.ageMs == null) return 150;
+  const left = Math.max(0, alive - info.ageMs);
+  log("info", `Registro «Viewer» de Synapse de hace ${Math.round(info.ageMs / 100) / 10} s: vence en ${Math.round(left / 100) / 10} s; se reintenta entonces.`);
+  return Math.min(alive + T.lockMarginMs, left + T.lockMarginMs);
 }
 
 async function checkLaunch(ref) {
@@ -1205,7 +1235,7 @@ function isAwaiting(L) {
   return state.launches[L.tabId] === L && (L.phase === "awaiting-delivery" || L.phase === "awaiting-user");
 }
 
-async function retryLaunch(L, reason) {
+async function retryLaunch(L, reason, delayMs) {
   if (!L || L.phase === "retrying" || L.phase === "failed") return;
   if ((L.attempt || 1) >= T.launchMaxAttempts) {
     L.phase = "failed";
@@ -1221,7 +1251,7 @@ async function retryLaunch(L, reason) {
   }
   L.attempt = (L.attempt || 1) + 1;
   L.phase = "retrying";
-  L.retryAt = Date.now() + (T.retryDelayMs[L.attempt - 1] || 3000);
+  L.retryAt = Date.now() + (delayMs != null ? delayMs : T.retryDelayMs[L.attempt - 1] || 3000);
   saveState();
   log("warn", `Reintentando abrir el estudio (${L.attempt}/${T.launchMaxAttempts}): ${reason}.`);
   noticeTab(L.tabId, "info", `Reintentando abrir el estudio (${L.attempt}/${T.launchMaxAttempts})…`, { key: "launch-retry" });
@@ -1645,6 +1675,19 @@ async function handleMessage(msg, sender) {
       await chrome.storage.local.remove("frameInsets");
       log("info", "Bordes de la ventana: se volverán a medir con el próximo visor.");
       return { ok: true, insets: effectiveInsets() };
+    case "pacs-dm:lock-event": {
+      // viewer-lock.js libero el registro «Viewer» de Synapse al salir del visor.
+      const ev = msg.event || {};
+      if (ev.type === "viewer-lock-released") {
+        const age = Number(ev.ageMs);
+        log(
+          "info",
+          `Registro «Viewer» de Synapse liberado al salir del visor (pestaña ${tabId}${Number.isFinite(age) ? `, último latido hace ${Math.round(age / 100) / 10} s` : ""}): ` +
+            "el próximo estudio abre sin el aviso «abierta en otra ventana»."
+        );
+      }
+      return;
+    }
     case "pacs-dm:viewer-input":
       if (tabId != null && state.managed[tabId]) upsertManaged(tabId, { inputAt: Date.now() });
       return;
@@ -1833,6 +1876,7 @@ async function injectIntoOpenTabs() {
   for (const t of tabs) {
     try {
       await chrome.scripting.executeScript({ target: { tabId: t.id }, world: "MAIN", files: ["page-guard.js"] });
+      await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, world: "MAIN", files: ["viewer-lock.js"] });
       await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: ["content.js"] });
     } catch (e) {
       log("info", `No pude preparar la pestaña ${t.id} ya abierta.`, String(e));

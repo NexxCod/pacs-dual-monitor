@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "PACS Dual Monitor",
   "short_name": "PACS Dual Monitor",
-  "description": "Abre el visor de Synapse ya ubicado en los dos monitores externos, con zoom y escala correctos para medir, y verifica que el estudio realmente abra (sin pantalla negra).",
-  "version": "2.0.6",
+  "description": "Abre el visor de Synapse en los dos monitores externos, con zoom y escala correctos para medir, y verifica que el estudio abra.",
+  "version": "2.0.7",
   "minimum_chrome_version": "111",
   "author": "Marcelo Salinas Villagra",
   "permissions": [
@@ -30,6 +30,17 @@
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": false
+    },
+    {
+      "matches": [
+        "https://sjdpacs.synapsetimed.cl/*"
+      ],
+      "js": [
+        "viewer-lock.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
     },
     {
       "matches": [

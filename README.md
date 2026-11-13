@@ -9,7 +9,17 @@ Se instala una vez y funciona sola. No cambia tu flujo de trabajo.
 
 ---
 
-## Novedad de la versión 2.0.6: no interrumpe selecciones ni mediciones
+## Novedad de la versión 2.0.7: adiós al aviso «abierta en otra ventana» al apretar A
+
+**Causa (verificada en el Synapse real del HSJD):** el visor de Synapse se anota en el navegador como «Viewer» y renueva esa anotación cada 2,8 s; la lanzadera da por abierto un visor si la anotación tiene menos de 6 s. Al salir, el visor deja de renovarla **pero no la borra**. Y el botón **A** del CWM abre el estudio **en la misma ventana** del visor (la ventana llamada «Synapse»): el visor se va, entra la lanzadera y, durante esos segundos, ve la anotación del visor que acaba de irse. Por eso mostraba *«La aplicación se encuentra abierta en otra ventana. El contenido se actualizará con el contexto nuevo.»* y le mandaba el estudio a un visor que ya no existía (la extensión recargaba hasta que la anotación vencía). Pasaba lo mismo al cerrar el visor y abrir otro estudio enseguida.
+
+- **Arreglo de raíz** (`viewer-lock.js`): cuando el visor se va (cierras la ventana o aprietas A), se borra su anotación «Viewer», **solo si sigue siendo la suya**. Es lo que Synapse debería hacer al salir. Si hay otro visor abierto de verdad, no se toca: el envío del estudio a ese visor sigue igual.
+- **Respaldo**: si el aviso aparece igual sin ningún visor, la extensión ya no recarga a ciegas varias veces: reintenta **justo cuando vence** la anotación.
+- Opción nueva en *Apertura de estudios* para desactivarlo.
+
+---
+
+## Versión 2.0.6: no interrumpe selecciones ni mediciones
 
 Cada vez que la extensión le avisa a Synapse el tamaño de la ventana, Synapse se redibuja, y eso puede deseleccionar lo que tenías elegido o cancelar una medición a medio poner. La 2.0.5 avisaba demasiado seguido. Ahora:
 
@@ -92,7 +102,7 @@ Cada click en un estudio se sigue hasta confirmar que un visor lo cargó:
 - Si Synapse muestra **"La aplicación se encuentra abierta en otra ventana"** y hay un visor abierto: se **trae al frente** ese visor, se verifica que reciba el estudio y se cierra la lanzadera negra.
 - Si ese visor responde pero **no recibe el estudio** en 8 segundos (visor "zombie"): se cierra y se reintenta.
 - Un visor que **estás usando**, o que no contesta (no se puede verificar), **nunca se cierra solo**: te pregunta con un botón **Cerrar visor y reintentar**.
-- Si **no hay ningún visor** (el "candado" de Synapse quedó pegado): se reintenta hasta 2 veces con espera creciente.
+- Si **no hay ningún visor** (el "candado" de Synapse quedó pegado): se reintenta hasta 2 veces; si el candado es la anotación «Viewer» del visor anterior, justo cuando vence (2.0.7).
 - Si todo falla, te avisa en pantalla (y en la worklist) para que vuelvas a hacer click, y el ícono muestra "!".
 - **Visor en negro** por pérdida del contexto gráfico, error de red o error del servidor (HTTP 5xx): se recarga solo, si aún no lo estabas usando; si ya lo usaste, te avisa con un botón.
 - Corrige un error de la versión anterior que **cerraba el visor recién abierto** cuando Synapse lo abría como pestaña. Al cerrar visores anteriores se conserva siempre el más reciente, y no se cierra uno que estés usando en ese momento.
@@ -142,6 +152,7 @@ La página de **Opciones** muestra la escala de cada monitor y te avisa si algo 
 | Impedir que Synapse mueva, achique o ponga en pantalla completa la ventana | Sí | Evita que el "restaurar posición" o la pantalla completa de Synapse lo dejen en un monitor, y le avisa el tamaño real para que la imagen quede bien. |
 | Mantener el zoom en 100% | Sí | Synapse lo exige para medir. Bloquea Ctrl+rueda / Ctrl+ / Ctrl− en el visor. |
 | Recargar el visor solo si quedó mal | Sí | Solo si aún no lo usaste; si no, te avisa con botón. |
+| Evitar el aviso "abierta en otra ventana" al abrir otro estudio con el botón A | Sí | Al salir del visor libera su anotación «Viewer» en Synapse (Synapse la deja vigente 6 s). |
 | Verificar que el estudio abra | Sí | Maneja el aviso "abierta en otra ventana", reintenta y cierra visores zombie. |
 | Cerrar visores anteriores o huérfanos | Sí | Evita que un visor viejo mantenga el "candado" de Synapse. |
 | Mostrar avisos en pantalla | Sí | Los errores se muestran siempre. |

@@ -204,7 +204,10 @@ async function resetWorld() {
     }
   }, wlTab);
   await sleep(300);
-  await worklist.evaluate(() => localStorage.removeItem("synapseViewerLock"));
+  await worklist.evaluate(() => {
+    localStorage.removeItem("synapseViewerLock");
+    localStorage.removeItem("dcm-cc-\t2\t_Default\tViewer");
+  });
   await patchDisplays();
   await swEval(async () => {
     clearTimeout(displayTimer);
@@ -1090,6 +1093,39 @@ describe("PACS Dual Monitor (Chromium real + Synapse simulado)", { timeout: 6000
     const act = await swEval((id) => getActivity(id), tab.tabId);
     assert.ok(act && act.docStartedAt, "el visor abierto responde tras la reinyección");
     assert.match(await logText(), /^(?![\s\S]*No pude preparar)/, "sin errores de inyección");
+  });
+
+  it("AA) botón A del CWM con el visor abierto (anotación «Viewer» real de Synapse): el estudio abre en la misma ventana sin el aviso", async () => {
+    await worklist.evaluate(() => window.openInSynapse("AA1", "dcm=1"));
+    const first = await waitViewer("AA1");
+    await sleep(1500); // al menos un latido del visor
+    const t0 = Date.now();
+    await worklist.evaluate(() => window.openInSynapse("AA2", "dcm=1")); // misma ventana "Synapse"
+    const page = await waitViewer("AA2", { timeout: 15000 });
+    const secs = (Date.now() - t0) / 1000;
+    assert.equal(viewerPages().length, 1, "un solo visor");
+    assert.ok(first.isClosed() || first === page, "el visor anterior se reemplazó en la misma ventana");
+    const log = await logText();
+    assert.doesNotMatch(log, /abierta en otra ventana/, "sin el aviso de Synapse");
+    assert.match(log, /Registro «Viewer» de Synapse liberado al salir del visor/);
+    assert.ok(secs < 5, `abrió en ${secs}s`);
+    // La anotación nueva es del visor nuevo.
+    const owner = await page.evaluate(() => [window.__viewer.dcmId, (localStorage.getItem("dcm-cc-\t2\t_Default\tViewer") || "").split("\t")[2]]);
+    assert.equal(owner[1], owner[0]);
+  });
+
+  it("AB) sin liberar la anotación (opción desactivada): sale el aviso y se reintenta una vez, justo cuando vence", async () => {
+    await setSettings({ releaseViewerLock: false });
+    await worklist.evaluate(() => window.openInSynapse("AB1", "dcm=1"));
+    await waitViewer("AB1");
+    await sleep(1500);
+    await worklist.evaluate(() => window.openInSynapse("AB2", "dcm=1"));
+    await waitViewer("AB2", { timeout: 20000 });
+    const log = await logText();
+    assert.match(log, /abierta en otra ventana/);
+    assert.match(log, /Registro «Viewer» de Synapse de hace [\d.]+ s: vence en [\d.]+ s/);
+    assert.match(log, /Estudio abierto: la lanzadera abrió el visor \([\d.]+s, intento 2\)/, "un solo reintento");
+    assert.doesNotMatch(log, /liberado al salir del visor/);
   });
 
 });

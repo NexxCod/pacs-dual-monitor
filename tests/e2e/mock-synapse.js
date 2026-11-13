@@ -22,6 +22,12 @@
 //   layoutBug=render: window.changeImage() deja la imagen 40 px fuera de la
 //     ventana (abajo) sin pedir cambio de tamano; window.togglePanel() abre un
 //     panel (imagen mas chica a proposito, tambien tras un resize).
+//   dcm: como el Synapse real, el visor se anota en localStorage como «Viewer»
+//     ("dcm-cc-<tab>2<tab>_Default<tab>Viewer" = identidad + hora), renueva la
+//     hora cada 2,8 s y al salir NO borra la anotacion (solo detiene el
+//     latido); la lanzadera da el visor por vivo si la hora tiene < 6 s.
+//     window.openInSynapse(id, extra) en la worklist abre el estudio en la
+//     ventana llamada "Synapse" (como el boton A del CWM: misma ventana).
 // - /img                    datos de imagen (20 KB).
 
 const https = require("node:https");
@@ -51,6 +57,11 @@ window.openStudy = function (id, mode, extra) {
   if (mode === 'tab') return !!window.open(url, '_blank');
   return !!window.open(url, 'SynapseLauncher_' + id + '_' + Date.now(), 'width=900,height=700,left=120,top=120');
 };
+// Boton A del CWM: siempre la misma ventana, llamada "Synapse".
+window.openInSynapse = function (id, extra) {
+  var url = '/WebQuery/Index?winpass=true&study=' + encodeURIComponent(id) + (extra ? '&' + extra : '');
+  return !!window.open(url, 'Synapse', 'width=900,height=700,left=120,top=120');
+};
 </script></body></html>`;
 
 const LAUNCHER = `<!doctype html><html><head><meta charset="utf-8"><title>Synapse</title>
@@ -62,9 +73,13 @@ const LAUNCHER = `<!doctype html><html><head><meta charset="utf-8"><title>Synaps
   var lock = null;
   try { lock = JSON.parse(localStorage.getItem('synapseViewerLock') || 'null'); } catch (e) {}
   var alive = !!lock && Date.now() - lock.ts < 2500;
+  if (params.has('dcm')) {
+    var v = localStorage.getItem('dcm-cc-\t2\t_Default\tViewer');
+    alive = !!v && Date.now() - Number(v.split('\t')[4]) < 6000;
+  }
   window.__launcher = { alive: alive, study: study };
   if (alive) {
-    document.body.innerHTML = '<div id="msg" style="padding:40px">La aplicación se encuentra abierta en otra ventana. El estudio se cargará en esa ventana.</div>';
+    document.body.innerHTML = '<div id="msg" style="padding:40px">La aplicación se encuentra abierta en otra ventana. El contenido se actualizará con el contexto nuevo.</div>';
     try { new BroadcastChannel('synapse').postMessage({ type: 'open-study', study: study }); } catch (e) {}
     return;
   }
@@ -100,6 +115,15 @@ const VIEWER = `<!doctype html><html><head><meta charset="utf-8"><title>Visor</t
   var beat = function () { localStorage.setItem('synapseViewerLock', JSON.stringify({ ts: Date.now(), study: S.study })); };
   beat(); setInterval(beat, 700);
   addEventListener('pagehide', function () { localStorage.removeItem('synapseViewerLock'); });
+  if (params.has('dcm')) {
+    // Como el ClinicalContextManager de Synapse: latido de 2,8 s y, al salir,
+    // solo se detiene (la anotacion queda "viva" hasta 6 s).
+    var dcmId = Math.random().toString(36).slice(2, 12);
+    var dcmBeat = function () { var t = Date.now(); localStorage.setItem('dcm-cc-\t2\t_Default\tViewer', ['dcm.cc.value', 3, dcmId, '_Default', t, t].join('\t')); };
+    dcmBeat(); var dcmHandle = setInterval(dcmBeat, 2800);
+    addEventListener('unload', function () { clearInterval(dcmHandle); });
+    S.dcmId = dcmId;
+  }
   if (!params.has('zombie')) {
     new BroadcastChannel('synapse').onmessage = function (e) {
       if (e.data && e.data.type === 'open-study') {
