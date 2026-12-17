@@ -1,0 +1,25 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "responseHeaders": [
+        {
+          "header": "Permissions-Policy",
+          "operation": "append",
+          "value": "unload=(self)"
+        }
+      ]
+    },
+    "condition": {
+      "requestDomains": [
+        "sjdpacs.synapsetimed.cl"
+      ],
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame"
+      ]
+    }
+  }
+]

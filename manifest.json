@@ -2,13 +2,14 @@
   "manifest_version": 3,
   "name": "PACS Dual Monitor",
   "short_name": "PACS Dual Monitor",
-  "description": "Expande el visor PACS a dos monitores (auto + atajo manual) y limpia ventanas/lanzadoras pegadas de Synapse.",
-  "version": "1.3.1",
+  "description": "Expande el visor PACS a dos monitores (auto + atajo manual), limpia ventanas/lanzadoras pegadas de Synapse y evita que al abrir un examen aparezca el anterior.",
+  "version": "1.4.0",
   "author": "Marcelo Salinas Villagra",
   "permissions": [
     "system.display",
     "tabs",
-    "webNavigation"
+    "webNavigation",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
     "https://sjdpacs.synapsetimed.cl/*"
@@ -22,12 +23,32 @@
         "https://sjdpacs.synapsetimed.cl/*"
       ],
       "js": [
+        "puente.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://sjdpacs.synapsetimed.cl/*"
+      ],
+      "js": [
         "content.js"
       ],
       "run_at": "document_idle",
       "all_frames": true
     }
   ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "unload",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
   "icons": {
     "48": "icon48.png",
     "128": "icon128.png",
