@@ -1,15 +1,16 @@
 # PACS Dual Monitor
 
-Extensión de Chrome para Synapse (HSJD) que hace dos cosas:
+Extensión de Chrome para Synapse (HSJD) que hace tres cosas:
 
 1. **Expande el visor a tus dos monitores externos** automáticamente cada vez que se abre el ImageViewer.
 2. **Evita el aviso "La aplicación se encuentra abierta en otra ventana"** descartándolo solo y cerrando las ventanas de viewer zombie que lo provocan.
+3. **Evita que al abrir un examen aparezca el anterior**, el mismo problema que arregla el parche `.bat` de TIMED. Lo hace solo en Synapse, sin permisos de administrador y sin reiniciar.
 
 **No cambia tu flujo de trabajo.** Se instala una vez y funciona automáticamente.
 
 ---
 
-## ¿Qué hace? (v1.2.0)
+## ¿Qué hace? (v1.4.0)
 
 ### Dual monitor
 Cada vez que se abre `/ImageViewer/layout`, detecta tus tres monitores, identifica los dos externos y reposiciona la ventana (tipo popup, sin barra de Chrome) para cubrirlos de borde a borde.
@@ -20,6 +21,14 @@ Cuando haces click en un estudio, Synapse a veces se queda pegado en la lanzader
 - Detecta ese aviso en cualquier página de Synapse y le hace **click automático al botón de confirmar** (el estudio carga igual, como dice el propio mensaje).
 - Tras aceptar, **reenfoca** la ventana del viewer.
 - **Cierra las ventanas de viewer huérfanas** (zombie) que mantienen vivo el "lock" y son la causa de que el aviso aparezca tan seguido. Nunca cierra la ventana de la worklist.
+
+### Examen anterior al abrir uno nuevo (v1.4.0)
+Desde Chrome 155 (octubre de 2026), Chrome y Edge ya no ejecutan el evento `unload` salvo que el sitio lo pida. Synapse cierra ahí el examen que deja. Sin eso, el visor siguiente puede abrir el examen anterior. El parche de TIMED activa la política `ForcePermissionPolicyUnloadDefaultEnabled` en el registro: necesita administrador y vale para todos los sitios. La extensión lo arregla solo en Synapse:
+
+- **Cabecera** (`rules.json`): agrega `Permissions-Policy: unload=(self)` a las páginas de `sjdpacs.synapsetimed.cl`, y `unload` vuelve a funcionar como antes.
+- **Puente** (`puente.js`): corre en la página antes que Synapse. Si `unload` sigue bloqueado, ejecuta esos handlers en `pagehide`, que se dispara al navegar, recargar o cerrar. Si `unload` funciona, no hace nada.
+
+No pide permisos con advertencia nueva: `declarativeNetRequestWithHostAccess` usa el acceso a `sjdpacs.synapsetimed.cl` que la extensión ya tenía. Para comprobarlo, en una ventana de Synapse abre F12 → Consola y escribe `document.featurePolicy.allowsFeature('unload')`: tiene que decir `true`.
 
 ---
 
